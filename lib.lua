@@ -53,11 +53,16 @@ watermarks.__index = watermarks
 loaders.__index = loaders
 -- // functions
 utility.new = function(instance, properties)
-	local props = properties or {}
 	local ins = Instance.new(instance)
-	for property, value in pairs(props) do
-		ins[property] = value
+	local parent
+	for property, value in pairs(properties or {}) do
+		if property == "Parent" then
+			parent = value
+		else
+			ins[property] = value
+		end
 	end
+	if parent then ins.Parent = parent end
 	return ins
 end
 
@@ -2863,6 +2868,7 @@ function sections:slider(props)
 				if slider.holding then slide() end
 			end)
 		end
+		if not slider.endConn then slider.endConn = uis.InputEnded:Connect(slider.release) end
 		table.insert(self.library.themeitems["accent"]["BorderColor3"],outline)
 		outline.BorderColor3 = self.library.theme.accent
 	end)
@@ -2927,12 +2933,16 @@ function sections:slider(props)
 	end)
 	
 	
-	utility.trackConnection(self.library.connections, uis.InputEnded, function(Input)
+	function slider.release(Input)
 		if (Input.UserInputType.Name == 'MouseButton1' or Input.UserInputType.Name == 'Touch') and slider.holding then
 			slider.holding = false
 			if slider.moveConn then
 				slider.moveConn:Disconnect()
 				slider.moveConn = nil
+			end
+			if slider.endConn then
+				slider.endConn:Disconnect()
+				slider.endConn = nil
 			end
 			outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
 			local find = table.find(self.library.themeitems["accent"]["BorderColor3"],outline)
@@ -2940,7 +2950,7 @@ function sections:slider(props)
 				table.remove(self.library.themeitems["accent"]["BorderColor3"],find)
 			end
 		end
-	end)
+	end
 	
 	local pointer = props.pointer or props.Pointer or props.pointername or props.Pointername or props.PointerName or props.pointerName or nil
 	
@@ -3199,32 +3209,46 @@ function sections:dropdown(props)
 	table.insert(self.library.themeitems["accent"]["ScrollBarImageColor3"], optionsoutline)
 
 	local isHovered = false
+	local touchStartPos = nil
+	local canvasStartPos = nil
+	local scrollConn
+	local scrollInput
+	local function listen(on)
+		if on and not scrollConn then
+			scrollConn = uis.InputChanged:Connect(scrollInput)
+		elseif not on and scrollConn then
+			scrollConn:Disconnect()
+			scrollConn = nil
+		end
+	end
 	optionsoutline.MouseEnter:Connect(function()
 		isHovered = true
+		listen(true)
 	end)
 	optionsoutline.MouseLeave:Connect(function()
 		isHovered = false
+		if not touchStartPos then listen(false) end
 	end)
 
-	local touchStartPos = nil
-	local canvasStartPos = nil
 	local function onTouchBegan(input)
 		if input.UserInputType == Enum.UserInputType.Touch then
 			touchStartPos = input.Position
 			canvasStartPos = optionsoutline.CanvasPosition
+			listen(true)
 		end
 	end
 	local function onTouchEnded(input)
 		if input.UserInputType == Enum.UserInputType.Touch then
 			touchStartPos = nil
 			canvasStartPos = nil
+			if not isHovered then listen(false) end
 		end
 	end
 
 	optionsoutline.InputBegan:Connect(onTouchBegan)
 	optionsoutline.InputEnded:Connect(onTouchEnded)
 
-	uis.InputChanged:Connect(function(input)
+	scrollInput = (function(input)
 		if input.UserInputType == Enum.UserInputType.MouseWheel and isHovered and optionsholder.Visible then
 			local delta = input.Position.Z
 			local maxY = math.max(0, optionsoutline.CanvasSize.Y.Offset - optionsoutline.AbsoluteSize.Y)
@@ -4990,13 +5014,39 @@ function sections:colorpicker(props)
 		end
 	end
 
+	local cpEnd, cpTouchEnd
+	local stopCpDrag
+	local function cpRelease(Input)
+		local it = Input.UserInputType.Name
+		if it == 'MouseButton1' or it == 'Touch' then
+			colorpicker.cp = false
+			colorpicker.hue = false
+			stopCpDrag()
+		end
+	end
 	local function startCpDrag()
 		if not cpMove then cpMove = uis.InputChanged:Connect(cpDrag) end
+		if not cpEnd then cpEnd = uis.InputEnded:Connect(cpRelease) end
+		if not cpTouchEnd then
+			cpTouchEnd = uis.TouchEnded:Connect(function()
+				colorpicker.cp = false
+				colorpicker.hue = false
+				stopCpDrag()
+			end)
+		end
 	end
-	local function stopCpDrag()
+	stopCpDrag = function()
 		if cpMove then
 			cpMove:Disconnect()
 			cpMove = nil
+		end
+		if cpEnd then
+			cpEnd:Disconnect()
+			cpEnd = nil
+		end
+		if cpTouchEnd then
+			cpTouchEnd:Disconnect()
+			cpTouchEnd = nil
 		end
 	end
 
@@ -5012,23 +5062,6 @@ function sections:colorpicker(props)
 		startCpDrag()
 	end)
 	
-	utility.trackConnection(self.library.connections, uis.InputEnded, function(Input)
-		local it = Input.UserInputType.Name
-		if it == 'MouseButton1' or it == 'Touch' then
-			if colorpicker.cp then
-				colorpicker.cp = false
-			end
-			if colorpicker.hue then
-				colorpicker.hue = false
-			end
-			stopCpDrag()
-		end
-	end)
-
-	utility.trackConnection(self.library.connections, uis.TouchEnded, function()
-		colorpicker.cp = false
-		colorpicker.hue = false
-	end)
 	
 	red[2].Focused:Connect(function()
 		red[3].BorderColor3 = self.library.theme.accent
