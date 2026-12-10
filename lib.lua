@@ -29,8 +29,7 @@ local watermarks = {}
 local loaders = {}
 
 local utility = {}
--- where the menu goes: the executors hidden ui, coregui if its allowed, playergui if not.
--- some executors error the moment u put something in coregui, that stopped the whole menu from loading
+
 local guiRoot
 utility.guiRoot = function()
 	if guiRoot then return guiRoot end
@@ -113,8 +112,7 @@ utility.dragify = function(ins,touse,connections)
 		end
 	end
 
-	-- moves the window once per frame. it used to start a new tween on every mouse move,
-	-- a fast mouse sends a bunch per frame and the whole menu got laid out again each time
+
 	local function startStep()
 		if stepConn then return end
 		stepConn = rs.RenderStepped:Connect(function(dt)
@@ -183,8 +181,7 @@ utility.dragify = function(ins,touse,connections)
 	end
 end
 
--- options inside scrolling lists: a mouse picks on press, a finger picks on release and only if it didn't move.
--- MouseButton1Down fires the moment a finger touches, so trying to scroll a list on mobile picked an option instead
+
 utility.onListPress = function(button, fn)
 	local touchStart
 	button.InputBegan:Connect(function(input)
