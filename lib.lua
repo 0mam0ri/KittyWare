@@ -29,6 +29,27 @@ local watermarks = {}
 local loaders = {}
 
 local utility = {}
+-- where the menu goes: the executors hidden ui, coregui if its allowed, playergui if not.
+-- some executors error the moment u put something in coregui, that stopped the whole menu from loading
+local guiRoot
+utility.guiRoot = function()
+	if guiRoot then return guiRoot end
+	local ok, hidden = pcall(function() return gethui and gethui() end)
+	if ok and typeof(hidden) == "Instance" then
+		guiRoot = hidden
+		return guiRoot
+	end
+	local probe = Instance.new("Folder")
+	local placed = pcall(function() probe.Parent = cre end)
+	pcall(function() probe:Destroy() end)
+	if placed then
+		guiRoot = cre
+		return guiRoot
+	end
+	guiRoot = plr:FindFirstChildOfClass("PlayerGui") or plr:WaitForChild("PlayerGui")
+	return guiRoot
+end
+
 utility.toScaledUDim2 = function(value, parent)
 	return value
 end
@@ -306,7 +327,7 @@ function library:new(props)
 			DisplayOrder = 9999,
 			ResetOnSpawn = false,
 			ZIndexBehavior = "Global",
-			Parent = cre
+			Parent = utility.guiRoot()
 		}
 	)
 	-- 1
@@ -556,8 +577,8 @@ function library:new(props)
 
 	local hiddenBoxes = false
 	utility.trackConnection(connections, rs.RenderStepped, function()
-		-- menu closed = nothing can be covering anything
-		if not window.toggled and not hiddenBoxes then return end
+		-- menu closed or Roblox escape menu open = pause popup hit-testing
+		if (not window.toggled or gs.MenuIsOpen) and not hiddenBoxes then return end
 		local rects = popupRects()
 		if not rects and not hiddenBoxes then return end
 		hiddenBoxes = false
@@ -1097,9 +1118,19 @@ function library:toggle()
 			local yyy = self.y and 0 or self.saved.Y.Offset
 			local tw = ts:Create(self.outline, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Position = UDim2.new(xx, 0, yy, yyy)})
 			tw:Play()
-			tw.Completed:Connect(function()
+			local function onDone()
 				if not self.toggled then self.outline.Visible = false end
-			end)
+				pcall(tw.Destroy, tw)
+			end
+			if tw.Completed.Once then
+				tw.Completed:Once(onDone)
+			else
+				local c
+				c = tw.Completed:Connect(function()
+					c:Disconnect()
+					onDone()
+				end)
+			end
 		end
 	end
 	if not self.toggled then
@@ -1341,7 +1372,7 @@ function library:loader(props)
 			DisplayOrder = 9999,
 			ResetOnSpawn = false,
 			ZIndexBehavior = "Global",
-			Parent = cre
+			Parent = utility.guiRoot()
 		}
 	)
 	
@@ -4403,50 +4434,49 @@ function sections:keybind(props)
 		end
 	end
 	
-	utility.trackConnection(self.library.connections, uis.InputBegan, function(Input, isChat)
-		if keybind.down then
-			if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode == Enum.KeyCode.Escape then
-				-- cancel: leave it unbound
-				keybind.down = false
-				keybind.current = {nil,nil}
-				value.Text = ".."
-				outline.Size = utility.toScaledUDim2(UDim2.new(0,value.TextBounds.X+20,1,0),outline.Parent)
-				outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
-				local find = table.find(self.library.themeitems["accent"]["BorderColor3"],outline)
-				if find then
-					table.remove(self.library.themeitems["accent"]["BorderColor3"],find)
+	local lib = self.library
+	if not lib._keybinds then
+		lib._keybinds = {}
+		utility.trackConnection(lib.connections, uis.InputBegan, function(Input, isChat)
+			local isKbd = Input.UserInputType == Enum.UserInputType.Keyboard
+			local isEsc = isKbd and Input.KeyCode == Enum.KeyCode.Escape
+			local keyName = isKbd and Input.KeyCode.Name or Input.UserInputType.Name
+			for _, kb in ipairs(lib._keybinds) do
+				if kb.down then
+					if isEsc then
+						kb.cancel(true)
+					elseif isKbd then
+						local capd = utility.capatalize(keyName)
+						kb.value.Text = (#capd > 1) and capd or keyName
+						kb._turn("KeyCode", Input.KeyCode)
+					elseif kb.allowed == 1 then
+						if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+							kb.value.Text = "MB1"
+							kb._turn("UserInputType", Input.UserInputType)
+						elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
+							kb.value.Text = "MB2"
+							kb._turn("UserInputType", Input.UserInputType)
+						elseif Input.UserInputType == Enum.UserInputType.MouseButton3 then
+							kb.value.Text = "MB3"
+							kb._turn("UserInputType", Input.UserInputType)
+						end
+					end
+				elseif not isChat and not isEsc then
+					local cur = kb.current
+					if (cur[1] == "KeyCode" and isKbd and cur[2] == keyName)
+						or (cur[1] == "UserInputType" and cur[2] == keyName) then
+						if cur[1] == "KeyCode" then
+							kb.callback(Input.KeyCode)
+						else
+							kb.callback(Input)
+						end
+					end
 				end
-				return
 			end
-			if Input.UserInputType == Enum.UserInputType.Keyboard then
-				local capd = utility.capatalize(Input.KeyCode.Name)
-				if #capd > 1 then
-					value.Text = capd
-				else
-					value.Text = Input.KeyCode.Name
-				end
-				turn("KeyCode",Input.KeyCode)
-			end
-			if allowed == 1 then
-				if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-					value.Text = "MB1"
-					turn("UserInputType",Input.UserInputType)
-				elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
-					value.Text = "MB2"
-					turn("UserInputType",Input.UserInputType)
-				elseif Input.UserInputType == Enum.UserInputType.MouseButton3 then
-					value.Text = "MB3"
-					turn("UserInputType",Input.UserInputType)
-				end
-			end
-		elseif not isChat and ((keybind.current[1] == "KeyCode" and Input.UserInputType == Enum.UserInputType.Keyboard and keybind.current[2] == Input.KeyCode.Name) or (keybind.current[1] == "UserInputType" and keybind.current[2] == Input.UserInputType.Name)) then
-			if keybind.current[1] == "KeyCode" then
-				callback(Input.KeyCode)
-			else
-				callback(Input)
-			end
-		end
-	end)
+		end)
+	end
+	keybind._turn = turn
+	table.insert(lib._keybinds, keybind)
 	
 	local pointer = props.pointer or props.Pointer or props.pointername or props.Pointername or props.PointerName or props.pointerName or nil
 	
