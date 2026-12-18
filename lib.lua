@@ -346,23 +346,36 @@ end
 local getasset = getcustomasset or getsynasset
 local INTER_URL = "https://cdn.jsdelivr.net/npm/inter-font@3.19.0/ttf/Inter-%s.ttf"
 
--- inter is what the menu is drawn in; roblox doesn't ship it, so it's fetched once and loaded as a custom family
+-- inter is what the menu is drawn in; roblox doesn't ship it, so it's fetched in the background if missing
 local function interFamily()
     if not (canFile and getasset and isfolder and makefolder) then return nil end
     local dir = Library.Folder .. "/fonts"
     ensureFolder(dir)
     local faces = {}
+    local missing = {}
     for _, face in ipairs({ { "Regular", 400 }, { "Medium", 500 }, { "SemiBold", 600 } }) do
         local path = dir .. "/Inter-" .. face[1] .. ".ttf"
         if not isfile(path) then
-            local ok, data = pcall(function() return game:HttpGet(INTER_URL:format(face[1])) end)
-            if not ok or type(data) ~= "string" or #data < 50000 then return nil end
-            writefile(path, data)
+            table.insert(missing, { face = face[1], path = path })
+        else
+            table.insert(faces, { name = face[1], weight = face[2], style = "normal", assetId = getasset(path) })
         end
-        table.insert(faces, { name = face[1], weight = face[2], style = "normal", assetId = getasset(path) })
+    end
+    if #missing > 0 then
+        task.spawn(function()
+            for _, item in ipairs(missing) do
+                local ok, data = pcall(function() return game:HttpGet(INTER_URL:format(item.face)) end)
+                if ok and type(data) == "string" and #data >= 50000 then
+                    pcall(writefile, item.path, data)
+                end
+            end
+        end)
+        return nil
     end
     local json = dir .. "/Inter.json"
-    writefile(json, HttpService:JSONEncode({ name = "Inter", faces = faces }))
+    if not isfile(json) then
+        writefile(json, HttpService:JSONEncode({ name = "Inter", faces = faces }))
+    end
     return getasset(json)
 end
 
@@ -1857,7 +1870,7 @@ function Library:CreateWindow(opts)
     paint(pageLabel, "TextColor3", "Accent")
     window._footerText = text({
         AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 0), Size = UDim2.new(0.5, 0, 1, 0),
-        Text = opts.Footer or "Lifetime", FontFace = Fonts.Medium, TextColor3 = Theme.Value,
+        Text = opts.Footer or "Kittyware", FontFace = Fonts.Medium, TextColor3 = Theme.Value,
         TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 11, Parent = footer,
     })
     window._pageLabel = pageLabel
@@ -1896,7 +1909,7 @@ function Library:CreateWindow(opts)
     table.insert(Library.Windows, window)
 
     local function reveal()
-        if opts.Intro ~= false and Library.Animations then
+        if opts.Intro == true and Library.Animations then
             window._intro = true
             Library._introEnds = os.clock() + 2.7
             root.Visible = false
