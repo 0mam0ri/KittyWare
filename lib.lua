@@ -103,15 +103,37 @@ local function paint(inst, prop, key)
     return inst
 end
 
+-- anything that gets destroyed has to come out of painted, or every theme change keeps repainting it
+local function forget(inst)
+    painted[inst] = nil
+    for _, d in ipairs(inst:GetDescendants()) do painted[d] = nil end
+end
+
+local function destroy(inst)
+    forget(inst)
+    inst:Destroy()
+end
+
 function Library:SetTheme(changes)
-    for k, v in pairs(changes) do Theme[k] = v end
+    local dirty = {}
+    for k, v in pairs(changes) do
+        Theme[k] = v
+        dirty[k] = true
+    end
+    if dirty.Accent then dirty.CheckInk, dirty.Muted = true, true end
     derive()
     for inst, props in pairs(painted) do
-        if inst.Parent == nil then
-            painted[inst] = nil
-        else
-            for prop, key in pairs(props) do
-                pcall(function() inst[prop] = type(key) == "function" and key(Theme) or Theme[key] end)
+        local alive
+        for prop, key in pairs(props) do
+            -- functions can read any color, so those always run
+            local made = type(key) == "function"
+            if made or dirty[key] then
+                if alive == nil then alive = inst.Parent ~= nil end
+                if not alive then
+                    painted[inst] = nil
+                    break
+                end
+                pcall(function() inst[prop] = made and key(Theme) or Theme[key] end)
             end
         end
     end
@@ -442,7 +464,7 @@ end
 function Library:_set(flag, value)
     if not flag then return end
     self.Flags[flag] = value
-    self:_refreshDeps()
+    self:_refreshDeps(flag)
 end
 
 function Library:_depends(row, rule)
@@ -450,21 +472,30 @@ function Library:_depends(row, rule)
     -- a button, not a frame, so a disabled row really can't be clicked
     local dim = hit(row, { BackgroundTransparency = 0.4, ZIndex = 40, Visible = false })
     paint(dim, "BackgroundColor3", "Panel")
-    table.insert(self._deps, { dim = dim, rule = rule })
-    self:_refreshDeps()
+    local dep = { dim = dim, rule = rule }
+    table.insert(self._deps, dep)
+    self:_applyDep(dep)
 end
 
-function Library:_refreshDeps()
+function Library:_applyDep(d)
+    local rule, on = d.rule, true
+    if type(rule) == "string" then
+        on = self.Flags[rule] == true
+    elseif type(rule) == "table" then
+        on = self.Flags[rule[1]] == rule[2]
+    elseif type(rule) == "function" then
+        on = rule(self.Flags) and true or false
+    end
+    if d.dim.Visible == on then d.dim.Visible = not on end
+end
+
+-- with a flag, only the rows that could care about it get checked
+function Library:_refreshDeps(flag)
     for _, d in ipairs(self._deps) do
-        local rule, on = d.rule, true
-        if type(rule) == "string" then
-            on = self.Flags[rule] == true
-        elseif type(rule) == "table" then
-            on = self.Flags[rule[1]] == rule[2]
-        elseif type(rule) == "function" then
-            on = rule(self.Flags) and true or false
+        local rule = d.rule
+        if flag == nil or type(rule) == "function" or rule == flag or (type(rule) == "table" and rule[1] == flag) then
+            self:_applyDep(d)
         end
-        d.dim.Visible = not on
     end
 end
 
@@ -1150,7 +1181,7 @@ local function openList(owner, anchor, values, opts)
     placePopup(wrap, anchor, width, height, 4, opts.AlignRight)
     openPopup(wrap, owner, height, function()
         if opts.OnClose then opts.OnClose() end
-        task.delay(0.3, function() if not isOpen(wrap) then wrap:Destroy() end end)
+        task.delay(0.3, function() if not isOpen(wrap) then destroy(wrap) end end)
     end)
     return refresh
 end
@@ -1335,7 +1366,7 @@ local function openPicker(owner, anchor, get, set, allowAlpha)
     push()
     placePopup(wrap, anchor, PICK_W, height, 6, true)
     openPopup(wrap, owner, height, function()
-        task.delay(0.3, function() if not isOpen(wrap) then wrap:Destroy() end end)
+        task.delay(0.3, function() if not isOpen(wrap) then destroy(wrap) end end)
     end)
 end
 
@@ -1461,7 +1492,7 @@ function Library:Notify(message, duration)
         tween(face, { BackgroundTransparency = 1 }, Motion.Slow)
         tween(label, { TextTransparency = 1 }, Motion.Slow)
         mark.Visible = false
-        task.delay(Library.Animations and Motion.Slow or 0, function() slot:Destroy() end)
+        task.delay(Library.Animations and Motion.Slow or 0, function() destroy(slot) end)
     end)
 end
 
@@ -1867,7 +1898,7 @@ local function playIntro(window, title, suffix)
     window._intro = false
     if window.Visible then window:SetVisible(true) end
     task.wait(0.5)
-    holder:Destroy()
+    destroy(holder)
 end
 
 function Library:CreateWindow(opts)
@@ -3234,7 +3265,7 @@ function Window:AddSettings(opts)
 
     refresh = function()
         for _, child in ipairs(entries:GetChildren()) do
-            if child:IsA("GuiObject") then child:Destroy() end
+            if child:IsA("GuiObject") then destroy(child) end
         end
         local names, auto = Library:ListConfigs(), Library:GetAutoload()
         for i, name in ipairs(names) do rowFor(name, i, name == auto) end
@@ -3461,7 +3492,7 @@ local function makeCard(width, height, subtitle)
         tween(group, { GroupTransparency = 1 }, Motion.Slow)
         if shade then tween(shade, { ImageTransparency = 1 }, Motion.Slow) end
         if dx then tween(holder, { Position = holder.Position + UDim2.fromOffset(dx, 0) }, Motion.Slow) end
-        task.delay(Motion.Slow + 0.05, function() holder:Destroy() end)
+        task.delay(Motion.Slow + 0.05, function() destroy(holder) end)
     end
     return obj
 end
@@ -3765,7 +3796,7 @@ function Panel:AddConfigLoader(opts)
 
     refresh = function()
         for _, child in ipairs(entries:GetChildren()) do
-            if child:IsA("GuiObject") then child:Destroy() end
+            if child:IsA("GuiObject") then destroy(child) end
         end
         local found = names()
         if selected and not table.find(found, selected) then selected = nil end
