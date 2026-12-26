@@ -1919,12 +1919,21 @@ function Library:CreateWindow(opts)
     -- mouse: a modal button frees the cursor from shift lock and first person, which also means shift lock
     -- stops working while the menu shows, so it only does that with FreeMouse on. some games hide the cursor,
     -- so it's forced on while the menu is open, but never while the camera has the mouse locked
+    local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+    window._touch = touch
     window._modal = new("TextButton", {
-        Text = "", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), Modal = Library.FreeMouse,
+        Text = "", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), Modal = (not touch) and Library.FreeMouse or false,
         Parent = root,
     })
     local iconWas = nil
     connect(RunService.RenderStepped, function()
+        if touch then
+            if iconWas ~= nil then
+                UserInputService.MouseIconEnabled = iconWas
+                iconWas = nil
+            end
+            return
+        end
         if root.Visible and window.Visible and UserInputService.MouseBehavior == Enum.MouseBehavior.Default then
             if iconWas == nil then iconWas = UserInputService.MouseIconEnabled end
             UserInputService.MouseIconEnabled = true
@@ -1965,7 +1974,6 @@ function Library:CreateWindow(opts)
         reveal()
     end
 
-    local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
     if opts.Mobile == true or (opts.Mobile == nil and touch) then
         task.defer(function()
             window:FitScreen(true)
@@ -2005,7 +2013,7 @@ function Window:SetFooter(str) self._footerText.Text = tostring(str) end
 function Library:SetFreeMouse(on)
     self.FreeMouse = on and true or false
     for _, window in ipairs(self.Windows) do
-        if window._modal then window._modal.Modal = self.FreeMouse end
+        if window._modal then window._modal.Modal = (not window._touch) and self.FreeMouse or false end
     end
 end
 
