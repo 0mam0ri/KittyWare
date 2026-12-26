@@ -1465,6 +1465,9 @@ function Library:Notify(message, duration)
     end)
 end
 
+-- a hidden menu should cost no render callbacks
+local render = { hoverPeriod = 1 / 30, tipDelay = 0.35, watermarkPeriod = 0.5, bindPeriod = 0.15 }
+
 -- watermark
 local watermark = frame({
     Position = UDim2.fromOffset(20, 20), Size = UDim2.fromOffset(200, 28), Visible = false, ZIndex = 70,
@@ -1492,21 +1495,23 @@ do
     end
 
     local frames, elapsed = 0, 0
-    connect(RunService.RenderStepped, function(dt)
+    function render.resetWatermark()
+        frames, elapsed = 0, 0
+    end
+    function render.watermark(dt)
         frames += 1
         elapsed += dt
-        if elapsed < 0.5 then return end
+        if elapsed < render.watermarkPeriod then return end
         local fps = math.floor(frames / elapsed + 0.5)
         frames, elapsed = 0, 0
-        if not watermark.Visible then return end
         local custom = Library._watermarkText
-        if custom then
-            info.Text = (custom:gsub("{fps}", tostring(fps)):gsub("{user}", Library._watermarkUser))
-        else
-            info.Text = Library._watermarkUser .. "   |   " .. fps .. " fps"
+        local value = custom and (custom:gsub("{fps}", tostring(fps)):gsub("{user}", Library._watermarkUser))
+            or Library._watermarkUser .. "   |   " .. fps .. " fps"
+        if value ~= info.Text then
+            info.Text = value
+            layout()
         end
-        layout()
-    end)
+    end
 end
 
 function Library:SetWatermark(on) watermark.Visible = on and true or false end
@@ -1559,10 +1564,13 @@ do
         return pool[i]
     end
 
-    local acc = 0
-    connect(RunService.RenderStepped, function(dt)
+    local acc = render.bindPeriod
+    function render.resetBinds()
+        acc = render.bindPeriod
+    end
+    function render.binds(dt)
         acc += dt
-        if acc < 0.15 or not bindList.Visible then return end
+        if acc < render.bindPeriod then return end
         acc = 0
         local shown = 0
         for _, bind in ipairs(Library._binds) do
@@ -1577,14 +1585,15 @@ do
         end
         for i = shown + 1, #pool do pool[i].frame.Visible = false end
         bindList.Size = UDim2.fromOffset(180, 42 + shown * 22)
-    end)
+    end
 end
 
 function Library:SetKeybindList(on) bindList.Visible = on and true or false end
 
 -- tooltips
 -- polled rather than MouseEnter, so a row still gets its tip while a button covers it
-local tips = {}
+local tipGroups = {}
+local ungrouped = {}
 do
     local tip = text({
         BackgroundTransparency = 0, TextWrapped = true, TextColor3 = Theme.Label, Visible = false, ZIndex = 95,
@@ -1596,62 +1605,48 @@ do
     pad(tip, 8, 5, 8, 5)
 
     -- visible all the way up, and not scrolled or clipped out of view
-    local function shownAt(obj, p)
+    local function shownAt(obj, p, groupOnly)
         local o = obj
         while o and o:IsA("GuiObject") do
             if not o.Visible then return false end
-            if (o == obj or o.ClipsDescendants) and not inside(o, p) then return false end
+            if (o.ClipsDescendants or (o == obj and not groupOnly)) and not inside(o, p) then return false end
             o = o.Parent
         end
         return o ~= nil and o:IsA("LayerCollector") and o.Enabled
     end
 
-    local current, since, scanAcc, lastP = nil, 0, 0, nil
-    connect(RunService.RenderStepped, function(dt)
-        local anyOpen = Popup.current ~= nil
-        if not anyOpen then
-            for _, w in ipairs(Library.Windows) do
-                if w.Visible and w._root and w._root.Visible then
-                    anyOpen = true
-                    break
+    -- keep the bounds test for rows covered by buttons. skip entire inactive tabs first.
+    local function hitTip(p)
+        local popup = Popup.current and inside(Popup.current.frame, p) and Popup.current.frame
+        for group, targets in pairs(tipGroups) do
+            if group ~= ungrouped and not group.Parent then
+                tipGroups[group] = nil
+            elseif group == ungrouped or shownAt(group, p, true) then
+                for target, str in pairs(targets) do
+                    if not target.Parent then
+                        targets[target] = nil
+                    elseif (not popup or target:IsDescendantOf(popup)) and shownAt(target, p) then
+                        return target, str
+                    end
                 end
             end
         end
-        if not anyOpen then
-            if current ~= nil or tip.Visible then
-                current, since = nil, 0
-                tip.Visible = false
-            end
-            return
-        end
+        return nil
+    end
 
-        local p = pointer()
-        local moved = (lastP == nil) or (p - lastP).Magnitude > 0.5
-        lastP = p
-        scanAcc += dt
-        local found = current
-        if moved or scanAcc >= 0.05 then
-            scanAcc = 0
-            found = nil
-            local popup = Popup.current and inside(Popup.current.frame, p) and Popup.current.frame
-            for target in pairs(tips) do
-                if target.Parent == nil then
-                    tips[target] = nil
-                elseif (not popup or target:IsDescendantOf(popup)) and shownAt(target, p) then
-                    found = target
-                    break
-                end
-            end
-        end
+    local current, since = nil, 0
+    function render.hideTip()
+        current, since = nil, 0
+        tip.Visible = false
+    end
+    function render.hover(p, now)
+        local found, str = hitTip(p)
         if found ~= current then
-            current, since = found, 0
+            current, since = found, now
             tip.Visible = false
         end
-        if not current then return end
-        since += dt
-        if since < 0.35 then return end
-        if not tip.Visible then
-            local str = tips[current]
+        if not current or now - since < render.tipDelay then return end
+        if not tip.Visible or tip.Text ~= str then
             local w = measure(str, 11).X
             tip.Text = str
             tip.Size = UDim2.fromOffset(math.min(w, 240) + 18, 0)
@@ -1661,12 +1656,91 @@ do
         local view, size = viewUnits(TopGui), tip.AbsoluteSize / pxScale()
         tip.Position = UDim2.fromOffset(
             math.clamp(q.X, 4, math.max(4, view.X - size.X - 4)), math.clamp(q.Y, 4, math.max(4, view.Y - size.Y - 4)))
-    end)
+    end
 end
 
 function Library:AddTooltip(target, str)
-    if typeof(target) == "Instance" and type(str) == "string" and str ~= "" then tips[target] = str end
+    if typeof(target) == "Instance" and target:IsA("GuiObject") and type(str) == "string" and str ~= "" then
+        local group = target:FindFirstAncestorWhichIsA("ScrollingFrame") or ungrouped
+        if not tipGroups[group] then tipGroups[group] = {} end
+        tipGroups[group][target] = str
+    end
     return target
+end
+
+do
+    local connection
+    local menu, showWatermark, showBinds = false, false, false
+    local elapsed, clock = 0, 0
+    local iconWas
+    local function syncCursor()
+        if menu and not (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled)
+            and UserInputService.MouseBehavior == Enum.MouseBehavior.Default then
+            if iconWas == nil then iconWas = UserInputService.MouseIconEnabled end
+            if not UserInputService.MouseIconEnabled then UserInputService.MouseIconEnabled = true end
+        elseif iconWas ~= nil then
+            UserInputService.MouseIconEnabled = iconWas
+            iconWas = nil
+        end
+    end
+
+    local function stop()
+        menu = false
+        syncCursor()
+        if connection then
+            connection:Disconnect()
+            connection = nil
+        end
+    end
+
+    local function step(dt)
+        if showWatermark then render.watermark(dt) end
+        if showBinds then render.binds(dt) end
+        if not menu then return end
+        elapsed += dt
+        clock += dt
+        if elapsed < render.hoverPeriod then return end
+        elapsed %= render.hoverPeriod
+        syncCursor()
+        local mouse = UserInputService:GetMouseLocation()
+        for _, w in ipairs(Library.Windows) do
+            if w.Visible and w._root.Visible then w._updateBrand(mouse) end
+        end
+        if TopGui.Enabled then render.hover(mouse - GuiService:GetGuiInset(), clock) end
+    end
+
+    function render.sync()
+        if Library.Unloaded then return end
+        menu = false
+        for _, w in ipairs(Library.Windows) do
+            if MainGui.Enabled and w.Visible and w._root.Visible then
+                menu = true
+            else
+                w._updateBrand(nil)
+            end
+        end
+        syncCursor()
+        if not menu or not TopGui.Enabled then
+            render.hideTip()
+            elapsed, clock = 0, 0
+        end
+        showWatermark = TopGui.Enabled and watermark.Visible
+        showBinds = TopGui.Enabled and bindList.Visible
+        if not showWatermark then render.resetWatermark() end
+        if not showBinds then render.resetBinds() end
+        if menu or showWatermark or showBinds then
+            -- only the live connection belongs here. retaining each previous one leaks on toggles.
+            if not connection then connection = RunService.RenderStepped:Connect(step) end
+        else
+            stop()
+        end
+    end
+
+    table.insert(Library._onUnload, stop)
+    connect(watermark:GetPropertyChangedSignal("Visible"), render.sync)
+    connect(bindList:GetPropertyChangedSignal("Visible"), render.sync)
+    connect(MainGui:GetPropertyChangedSignal("Enabled"), render.sync)
+    connect(TopGui:GetPropertyChangedSignal("Enabled"), render.sync)
 end
 
 -- window
@@ -1859,10 +1933,10 @@ function Library:CreateWindow(opts)
         ZIndex = 7, Parent = body,
     })
     local brandHot = false
-    connect(RunService.RenderStepped, function()
+    function window._updateBrand(m)
         local hot = false
-        if root.Visible and window.Visible then
-            local m, at, size = UserInputService:GetMouseLocation(), brandHover.AbsolutePosition, brandHover.AbsoluteSize
+        if m then
+            local at, size = brandHover.AbsolutePosition, brandHover.AbsoluteSize
             hot = m.X >= at.X and m.X <= at.X + size.X and m.Y >= at.Y and m.Y <= at.Y + size.Y
         end
         if hot == brandHot then return end
@@ -1874,7 +1948,7 @@ function Library:CreateWindow(opts)
             tween(brand, { Position = UDim2.fromOffset(BRAND_X, 0) }, Motion.Base, Enum.EasingStyle.Quint)
             tween(logoPop, { Scale = 1 }, Motion.Base)
         end
-    end)
+    end
 
     local nav = frame({ Size = UDim2.new(1, 0, 0, HEADER_H), ZIndex = 7, Parent = body })
     local pill = fill(nav, "Accent", {
@@ -1925,28 +1999,9 @@ function Library:CreateWindow(opts)
         Text = "", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), Modal = (not touch) and Library.FreeMouse or false,
         Parent = root,
     })
-    local iconWas = nil
-    connect(RunService.RenderStepped, function()
-        if touch then
-            if iconWas ~= nil then
-                UserInputService.MouseIconEnabled = iconWas
-                iconWas = nil
-            end
-            return
-        end
-        if root.Visible and window.Visible and UserInputService.MouseBehavior == Enum.MouseBehavior.Default then
-            if iconWas == nil then iconWas = UserInputService.MouseIconEnabled end
-            UserInputService.MouseIconEnabled = true
-        elseif iconWas ~= nil then
-            UserInputService.MouseIconEnabled = iconWas
-            iconWas = nil
-        end
-    end)
-    Library:OnUnload(function()
-        if iconWas ~= nil then UserInputService.MouseIconEnabled = iconWas end
-    end)
-
     table.insert(Library.Windows, window)
+    connect(root:GetPropertyChangedSignal("Visible"), render.sync)
+    render.sync()
 
     local function reveal()
         if opts.Intro == true and Library.Animations then
@@ -1985,6 +2040,7 @@ end
 
 function Window:SetVisible(on)
     self.Visible = on
+    render.sync()
     local root, scale = self._root, self._rootScale
     -- the intro shows the window itself when it's done
     if self._intro or self._locked then return end
@@ -3884,6 +3940,7 @@ do
         if self.x == false and self.y == false and not window._locked and not window._intro then
             window.Visible = not window.Visible
             window._root.Visible = window.Visible
+            render.sync()
             if not window.Visible then closePopup(true) end
             return
         end
