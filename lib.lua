@@ -160,13 +160,23 @@ end
 
 local Motion = { Fast = 0.12, Base = 0.2, Slow = 0.3 }
 
+local tweenInfos = {}
 local function tween(inst, props, t, style, dir)
     if not Library.Animations or t == 0 then
         for k, v in pairs(props) do inst[k] = v end
         return nil
     end
-    local info = TweenInfo.new(t or Motion.Base, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out)
+    t = t or Motion.Base
+    style = style or Enum.EasingStyle.Quint
+    dir = dir or Enum.EasingDirection.Out
+    local key = t .. "_" .. tostring(style) .. "_" .. tostring(dir)
+    local info = tweenInfos[key]
+    if not info then
+        info = TweenInfo.new(t, style, dir)
+        tweenInfos[key] = info
+    end
     local tw = TweenService:Create(inst, info, props)
+    tw.Completed:Connect(function() tw:Destroy() end)
     tw:Play()
     return tw
 end
@@ -410,7 +420,7 @@ Fonts = {
 }
 Library.Fonts = Fonts
 
-local measured = {}
+local measured, measuredCount = {}, 0
 local function measure(str, size, font)
     font = font or Fonts.Regular
     local key = str .. "|" .. size .. "|" .. font.Family .. "|" .. font.Weight.Name
@@ -421,7 +431,12 @@ local function measure(str, size, font)
         return TextService:GetTextBoundsAsync(p)
     end)
     if not ok then v = TextService:GetTextSize(str, size, Enum.Font.BuilderSans, Vector2.new(1e4, 1e4)) end
+    if measuredCount >= 512 then
+        table.clear(measured)
+        measuredCount = 0
+    end
     measured[key] = v
+    measuredCount += 1
     return v
 end
 
@@ -987,11 +1002,48 @@ local function icon(parent, name, size, key, width, z)
     return obj
 end
 
--- soft accent glow: rows with a horizontal gaussian gradient, each row's strength is the vertical one
+-- soft accent glow: rasterised into one EditableImage when supported, with coarse strips as fallback
 local function glow(parent, rect, center, sigma, strength, z, cornerRadius)
     local x0, y0, x1, y1 = rect[1], rect[2], rect[3], rect[4]
+    local w, h = math.max(x1 - x0, 1), math.max(y1 - y0, 1)
+    local okImg, single = pcall(function()
+        local gw = math.clamp(math.floor(w / 3), 24, 96)
+        local gh = math.clamp(math.floor(h / 2), 16, 48)
+        local pixels = buffer.create(gw * gh * 4)
+        local inv2sx = 1 / (2 * sigma.X * sigma.X)
+        local inv2sy = 1 / (2 * sigma.Y * sigma.Y)
+        for py = 0, gh - 1 do
+            local y = y0 + (py + 0.5) * (h / gh)
+            local gy = math.exp(-((y - center.Y) ^ 2) * inv2sy)
+            local left = x0
+            if cornerRadius and y < cornerRadius then
+                local dy = cornerRadius - y
+                left = x0 + cornerRadius - math.sqrt(math.max(cornerRadius ^ 2 - dy * dy, 0))
+            end
+            for px = 0, gw - 1 do
+                local x = x0 + (px + 0.5) * (w / gw)
+                local alpha = 0
+                if x >= left then
+                    alpha = math.clamp(strength * gy * math.exp(-((x - center.X) ^ 2) * inv2sx), 0, 1)
+                end
+                buffer.writeu32(pixels, (py * gw + px) * 4, 0x00FFFFFF + math.floor(alpha * 255 + 0.5) * 0x1000000)
+            end
+        end
+        local canvas = service("AssetService"):CreateEditableImage({ Size = Vector2.new(gw, gh) })
+        canvas:WritePixelsBuffer(Vector2.zero, Vector2.new(gw, gh), pixels)
+        local img = new("ImageLabel", {
+            Position = UDim2.fromOffset(x0, y0), Size = UDim2.fromOffset(w, h),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+            ImageContent = Content.fromObject(canvas), ScaleType = Enum.ScaleType.Stretch,
+            ZIndex = z, Parent = parent,
+        })
+        paint(img, "ImageColor3", "Accent")
+        return img
+    end)
+    if okImg and single then return { single } end
+
     local rows = {}
-    local step = 2
+    local step = 8
     for y = y0, y1 - 1, step do
         local yc = y + step / 2
         local gy = math.exp(-((yc - center.Y) ^ 2) / (2 * sigma.Y ^ 2))
@@ -1003,8 +1055,8 @@ local function glow(parent, rect, center, sigma, strength, z, cornerRadius)
             end
             local width = x1 - left
             local keys = {}
-            for k = 0, 15 do
-                local t = k / 15
+            for k = 0, 8 do
+                local t = k / 8
                 local x = left + width * t
                 local gx = math.exp(-((x - center.X) ^ 2) / (2 * sigma.X ^ 2))
                 table.insert(keys, NumberSequenceKeypoint.new(t, 1 - gx))
@@ -1517,17 +1569,22 @@ do
     local info = text({ Size = UDim2.fromScale(0, 1), TextColor3 = Theme.Value, ZIndex = 71, Parent = face })
 
     Library._watermarkUser = LocalPlayer.Name
+    local lastCustom, lastWText
     local function layout()
-        local bw = measure("Kittyware", 11, Fonts.Medium).X
+        local bw = Library._brandW
+        if not bw then
+            bw = measure("Kittyware", 11, Fonts.Medium).X
+            Library._brandW = bw
+        end
         info.Position = UDim2.fromOffset(11 + bw + 10, 0)
         local iw = measure(info.Text, 11).X
         info.Size = UDim2.new(0, iw + 4, 1, 0)
         watermark.Size = UDim2.fromOffset(11 + bw + 10 + iw + 12, 28)
     end
 
-    local frames, elapsed = 0, 0
+    local frames, elapsed, lastFps = 0, 0, -1
     function render.resetWatermark()
-        frames, elapsed = 0, 0
+        frames, elapsed, lastFps = 0, 0, -1
     end
     function render.watermark(dt)
         frames += 1
@@ -1536,9 +1593,12 @@ do
         local fps = math.floor(frames / elapsed + 0.5)
         frames, elapsed = 0, 0
         local custom = Library._watermarkText
+        if fps == lastFps and custom == lastCustom and Library._brandW then return end
+        lastFps, lastCustom = fps, custom
         local value = custom and (custom:gsub("{fps}", tostring(fps)):gsub("{user}", Library._watermarkUser))
             or Library._watermarkUser .. "   |   " .. fps .. " fps"
-        if value ~= info.Text then
+        if value ~= lastWText then
+            lastWText = value
             info.Text = value
             layout()
         end
@@ -1595,7 +1655,7 @@ do
         return pool[i]
     end
 
-    local acc = render.bindPeriod
+    local acc, lastShown = render.bindPeriod, -1
     function render.resetBinds()
         acc = render.bindPeriod
     end
@@ -1608,14 +1668,22 @@ do
             if bind.Value and bind.Text and bind.ShowInList ~= false then
                 shown += 1
                 local r = rowAt(shown)
-                r.frame.Visible = true
-                r.name.Text = bind.Text
-                r.name.TextColor3 = bind:GetState() and Theme.Label or Theme.TextOff
-                r.key.Text = keyName(bind.Value)
+                if not r._vis then r._vis = true; r.frame.Visible = true end
+                if r._text ~= bind.Text then r._text = bind.Text; r.name.Text = bind.Text end
+                local col = bind:GetState() and Theme.Label or Theme.TextOff
+                if r._col ~= col then r._col = col; r.name.TextColor3 = col end
+                local k = keyName(bind.Value)
+                if r._key ~= k then r._key = k; r.key.Text = k end
             end
         end
-        for i = shown + 1, #pool do pool[i].frame.Visible = false end
-        bindList.Size = UDim2.fromOffset(180, 42 + shown * 22)
+        for i = shown + 1, #pool do
+            local r = pool[i]
+            if r._vis ~= false then r._vis = false; r.frame.Visible = false end
+        end
+        if shown ~= lastShown then
+            lastShown = shown
+            bindList.Size = UDim2.fromOffset(180, 42 + shown * 22)
+        end
     end
 end
 
@@ -1636,13 +1704,14 @@ do
     pad(tip, 8, 5, 8, 5)
 
     -- visible all the way up, and not scrolled or clipped out of view
-    local function shownAt(obj, p, groupOnly)
+    local function shownAt(obj, p, groupOnly, stopAt)
         local o = obj
-        while o and o:IsA("GuiObject") do
+        while o and o ~= stopAt and o:IsA("GuiObject") do
             if not o.Visible then return false end
             if (o.ClipsDescendants or (o == obj and not groupOnly)) and not inside(o, p) then return false end
             o = o.Parent
         end
+        if stopAt and o == stopAt then return true end
         return o ~= nil and o:IsA("LayerCollector") and o.Enabled
     end
 
@@ -1653,10 +1722,11 @@ do
             if group ~= ungrouped and not group.Parent then
                 tipGroups[group] = nil
             elseif group == ungrouped or shownAt(group, p, true) then
+                local stopAt = group ~= ungrouped and group or nil
                 for target, str in pairs(targets) do
                     if not target.Parent then
                         targets[target] = nil
-                    elseif (not popup or target:IsDescendantOf(popup)) and shownAt(target, p) then
+                    elseif target.Visible and (not popup or target:IsDescendantOf(popup)) and shownAt(target, p, false, stopAt) then
                         return target, str
                     end
                 end
@@ -1665,12 +1735,31 @@ do
         return nil
     end
 
-    local current, since = nil, 0
+    local current, since, lastP, lastScan = nil, 0, nil, 0
     function render.hideTip()
-        current, since = nil, 0
+        current, since, lastP = nil, 0, nil
         tip.Visible = false
     end
     function render.hover(p, now)
+        if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+            and UserInputService:GetLastInputType() == Enum.UserInputType.Touch then
+            return
+        end
+        if lastP and (p - lastP).Magnitude < 2 and (now - lastScan) < 0.18 then
+            if current and not tip.Visible and (now - since) >= render.tipDelay then
+                local found, str = hitTip(p)
+                if found == current and str then
+                    if tip.Text ~= str then
+                        local w = measure(str, 11).X
+                        tip.Text = str
+                        tip.Size = UDim2.fromOffset(math.min(w, 240) + 18, 0)
+                    end
+                    tip.Visible = true
+                end
+            end
+            return
+        end
+        lastP, lastScan = p, now
         local found, str = hitTip(p)
         if found ~= current then
             current, since = found, now
@@ -3736,12 +3825,14 @@ do
         Fonts.Regular = Font.new(family, Enum.FontWeight.Regular)
         Fonts.Medium = Font.new(family, Enum.FontWeight.Medium)
         Fonts.Semibold = Font.new(family, Enum.FontWeight.SemiBold)
+        Library._brandW = nil
         all()
     end
 
     -- 12 is the stock size; everything moves up or down by the difference
     function Library:SetTextSize(size)
         shift = math.floor((tonumber(size) or 12) - 12 + 0.5)
+        Library._brandW = nil
         all()
     end
 end
