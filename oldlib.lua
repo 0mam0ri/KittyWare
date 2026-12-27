@@ -282,7 +282,7 @@ function library:new(props)
 			BackgroundColor3 = color,
 			BorderColor3 = Color3.fromRGB(12, 12, 12),
 			BorderSizePixel = 1,
-			Size = UDim2.new(0,600,0,606),
+			Size = UDim2.new(0,650,0,606),
 			Position = UDim2.new(0.5,0,0.5,0),
 			Parent = screen
 		}
@@ -688,7 +688,7 @@ function library:new(props)
 			end
 		elseif window.mobileoptimized then
 			local vp = cam.ViewportSize
-			local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 630), 0.52, 1)
+			local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 680), 0.52, 1)
 			if window.uiscale then
 				window.uiscale.Scale = targetScale
 			end
@@ -1205,7 +1205,7 @@ function library:optimizemobile(enabled)
 	end
 	if enabled then
 		local vp = cam.ViewportSize
-		local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 630), 0.52, 1)
+		local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 680), 0.52, 1)
 		self.uiscale.Scale = targetScale
 		self.outline.Position = UDim2.new(0.5, 0, 0.5, 0)
 		if self.keyverified ~= false then
@@ -1866,9 +1866,11 @@ function library:page(props)
 	local label = utility.new(
 		"TextLabel",
 		{
+			AnchorPoint = Vector2.new(0.5,0),
+			AutomaticSize = Enum.AutomaticSize.X,
 			BackgroundTransparency = 1,
-			Size = UDim2.new(1,0,0,20),
-			Position = UDim2.new(0,0,0,0),
+			Size = UDim2.new(0,0,0,20),
+			Position = UDim2.new(0.5,0,0,0),
 			Font = self.font,
 			Text = name,
 			TextColor3 = Color3.fromRGB(255,255,255),
@@ -1876,23 +1878,42 @@ function library:page(props)
 			TextStrokeTransparency = 0,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			TextWrapped = false,
-			ClipsDescendants = true,
+			ClipsDescendants = false,
 			Parent = outline
 		}
 	)
 	local function updateTabWidth()
-		local boundsW = label.TextBounds.X
-		local ok, sz = pcall(function()
-			return txts:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(1000, 20))
+		local txt = label.Text
+		local sz = label.TextSize
+		local scale = (self.uiscale and self.uiscale.Scale) or 1
+		if scale < 0.01 then scale = 1 end
+		local boundsW = math.max(label.TextBounds.X, label.AbsoluteSize.X / scale, #txt * (sz * 0.65))
+		local ok, tsSz = pcall(function()
+			return txts:GetTextSize(txt, sz, label.Font, Vector2.new(2000, 20))
 		end)
-		if ok and sz and sz.X > boundsW then
-			boundsW = sz.X
+		if ok and tsSz and tsSz.X > boundsW then
+			boundsW = tsSz.X
 		end
-		tabbutton.Size = UDim2.new(0, math.max(28, math.ceil(boundsW) + 16), 1, 0)
+		tabbutton.Size = UDim2.new(0, math.max(30, math.ceil(boundsW) + 18), 1, 0)
 	end
 	updateTabWidth()
 	task.defer(updateTabWidth)
+	task.spawn(function()
+		pcall(function()
+			local p = Instance.new("GetTextBoundsParams")
+			p.Text = label.Text
+			p.Font = label.FontFace
+			p.Size = label.TextSize
+			p.Width = 2000
+			local b = txts:GetTextBoundsAsync(p)
+			if b and b.X > 0 and label.Parent then
+				local w = math.max(b.X, label.TextBounds.X, #label.Text * (label.TextSize * 0.65))
+				tabbutton.Size = UDim2.new(0, math.max(30, math.ceil(w) + 18), 1, 0)
+			end
+		end)
+	end)
 	utility.trackConnection(self.connections, label:GetPropertyChangedSignal("TextBounds"), updateTabWidth)
+	utility.trackConnection(self.connections, label:GetPropertyChangedSignal("AbsoluteSize"), updateTabWidth)
 	
 	local pageholder = utility.new(
 		"Frame",
@@ -2469,9 +2490,11 @@ function multisections:section(props)
 	local label = utility.new(
 		"TextLabel",
 		{
+			AnchorPoint = Vector2.new(0.5,0),
+			AutomaticSize = Enum.AutomaticSize.X,
 			BackgroundTransparency = 1,
-			Size = UDim2.new(1,0,0,20),
-			Position = UDim2.new(0,0,0,0),
+			Size = UDim2.new(0,0,0,20),
+			Position = UDim2.new(0.5,0,0,0),
 			Font = self.library.font,
 			Text = name,
 			TextColor3 = Color3.fromRGB(255,255,255),
@@ -2479,23 +2502,28 @@ function multisections:section(props)
 			TextStrokeTransparency = 0,
 			TextXAlignment = Enum.TextXAlignment.Center,
 			TextWrapped = false,
-			ClipsDescendants = true,
+			ClipsDescendants = false,
 			Parent = outline
 		}
 	)
 	local function updateSubTabWidth()
-		local boundsW = label.TextBounds.X
-		local ok, sz = pcall(function()
-			return txts:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(1000, 20))
+		local txt = label.Text
+		local sz = label.TextSize
+		local scale = (self.library.uiscale and self.library.uiscale.Scale) or 1
+		if scale < 0.01 then scale = 1 end
+		local boundsW = math.max(label.TextBounds.X, label.AbsoluteSize.X / scale, #txt * (sz * 0.65))
+		local ok, tsSz = pcall(function()
+			return txts:GetTextSize(txt, sz, label.Font, Vector2.new(2000, 20))
 		end)
-		if ok and sz and sz.X > boundsW then
-			boundsW = sz.X
+		if ok and tsSz and tsSz.X > boundsW then
+			boundsW = tsSz.X
 		end
-		tabbutton.Size = UDim2.new(0, math.max(28, math.ceil(boundsW) + 16), 0, 20)
+		tabbutton.Size = UDim2.new(0, math.max(30, math.ceil(boundsW) + 18), 0, 20)
 	end
 	updateSubTabWidth()
 	task.defer(updateSubTabWidth)
 	utility.trackConnection(self.library.connections, label:GetPropertyChangedSignal("TextBounds"), updateSubTabWidth)
+	utility.trackConnection(self.library.connections, label:GetPropertyChangedSignal("AbsoluteSize"), updateSubTabWidth)
 	
 	local content = utility.new(
 		"Frame",
