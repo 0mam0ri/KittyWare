@@ -1,4 +1,3 @@
-
 local plrs = game:GetService("Players")
 local cre  = game:GetService("CoreGui")
 local rs   = game:GetService("RunService")
@@ -7,6 +6,7 @@ local uis  = game:GetService("UserInputService")
 local gs   = game:GetService("GuiService")
 local hs   = game:GetService("HttpService")
 local ws   = game:GetService("Workspace")
+local txts = game:GetService("TextService")
 
 local plr = plrs.LocalPlayer
 local cam = ws.CurrentCamera
@@ -263,7 +263,7 @@ function library:new(props)
 			BackgroundColor3 = color,
 			BorderColor3 = Color3.fromRGB(12, 12, 12),
 			BorderSizePixel = 1,
-			Size = UDim2.new(0,500,0,606),
+			Size = UDim2.new(0,580,0,606),
 			Position = UDim2.new(0.5,0,0.5,0),
 			Parent = screen
 		}
@@ -399,6 +399,7 @@ function library:new(props)
 			Position = UDim2.new(0.5,0,0,0),
 			AutomaticCanvasSize = Enum.AutomaticSize.X,
 			CanvasSize = UDim2.new(0,0,0,0),
+			ClipsDescendants = true,
 			ScrollingDirection = Enum.ScrollingDirection.X,
 			ScrollBarThickness = 0,
 			ZIndex = 2,
@@ -424,7 +425,8 @@ function library:new(props)
 		"UIListLayout",
 		{
 			FillDirection = "Horizontal",
-			Padding = UDim.new(0,2),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0,3),
 			Parent = tabsbuttons
 		}
 	)
@@ -566,7 +568,7 @@ function library:new(props)
 			end
 		elseif window.mobileoptimized then
 			local vp = cam.ViewportSize
-			local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 530), 0.52, 1)
+			local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 610), 0.52, 1)
 			if window.uiscale then
 				window.uiscale.Scale = targetScale
 			end
@@ -1083,7 +1085,7 @@ function library:optimizemobile(enabled)
 	end
 	if enabled then
 		local vp = cam.ViewportSize
-		local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 530), 0.52, 1)
+		local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 610), 0.52, 1)
 		self.uiscale.Scale = targetScale
 		self.outline.Position = UDim2.new(0.5, 0, 0.5, 0)
 		if self.keyverified ~= false then
@@ -1670,6 +1672,7 @@ function library:page(props)
 			BorderColor3 = Color3.fromRGB(12, 12, 12),
 			BorderMode = "Inset",
 			BorderSizePixel = 1,
+			LayoutOrder = #self.pages + 1,
 			Size = UDim2.new(0,58,1,0),
 			Parent = self.tabsbuttons
 		}
@@ -1749,12 +1752,25 @@ function library:page(props)
 			TextColor3 = Color3.fromRGB(255,255,255),
 			TextSize = self.textsize,
 			TextStrokeTransparency = 0,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextWrapped = false,
+			ClipsDescendants = true,
 			Parent = outline
 		}
 	)
-	utility.trackConnection(self.connections, label:GetPropertyChangedSignal("TextBounds"), function()
-		tabbutton.Size = UDim2.new(0, math.max(54, label.TextBounds.X + 12), 1, 0)
-	end)
+	local function updateTabWidth()
+		local boundsW = label.TextBounds.X
+		if boundsW <= 0 then
+			local ok, sz = pcall(function()
+				return txts:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(1000, 20))
+			end)
+			if ok and sz then boundsW = sz.X end
+		end
+		tabbutton.Size = UDim2.new(0, math.max(28, math.ceil(boundsW) + 14), 1, 0)
+	end
+	updateTabWidth()
+	task.defer(updateTabWidth)
+	utility.trackConnection(self.connections, label:GetPropertyChangedSignal("TextBounds"), updateTabWidth)
 	
 	local pageholder = utility.new(
 		"Frame",
@@ -1796,7 +1812,8 @@ function library:page(props)
 		"UIListLayout",
 		{
 			FillDirection = "Vertical",
-			Padding = UDim.new(0,10),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0,12),
 			Parent = left
 		}
 	)
@@ -1804,10 +1821,10 @@ function library:page(props)
 	utility.new(
 		"UIPadding",
 		{
-			PaddingBottom = UDim.new(0, 15),
-			PaddingTop = UDim.new(0, 2),
-			PaddingLeft = UDim.new(0, 1),
-			PaddingRight = UDim.new(0, 4),
+			PaddingBottom = UDim.new(0, 16),
+			PaddingTop = UDim.new(0, 4),
+			PaddingLeft = UDim.new(0, 2),
+			PaddingRight = UDim.new(0, 6),
 			Parent = left
 		}
 	)
@@ -1841,7 +1858,8 @@ function library:page(props)
 		"UIListLayout",
 		{
 			FillDirection = "Vertical",
-			Padding = UDim.new(0,10),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0,12),
 			Parent = right
 		}
 	)
@@ -1849,10 +1867,10 @@ function library:page(props)
 	utility.new(
 		"UIPadding",
 		{
-			PaddingBottom = UDim.new(0, 15),
-			PaddingTop = UDim.new(0, 2),
-			PaddingLeft = UDim.new(0, 1),
-			PaddingRight = UDim.new(0, 4),
+			PaddingBottom = UDim.new(0, 16),
+			PaddingTop = UDim.new(0, 4),
+			PaddingLeft = UDim.new(0, 2),
+			PaddingRight = UDim.new(0, 6),
 			Parent = right
 		}
 	)
@@ -2009,10 +2027,11 @@ function pages:section(props)
 		}
 	)
 	
-	utility.new(
+	local contentLayout = utility.new(
 		"UIListLayout",
 		{
 			FillDirection = "Vertical",
+			SortOrder = Enum.SortOrder.LayoutOrder,
 			Padding = UDim.new(0,5),
 			Parent = content
 		}
@@ -2026,6 +2045,49 @@ function pages:section(props)
 		["pointers"] = {}
 	}
 	section.native = section
+
+	local nextItemOrder = 0
+	local fitScheduled = false
+	local function fitSectionNow()
+		if not (sectionholder.Parent and content.Parent) then return end
+		local scale = (section.library and section.library.uiscale and section.library.uiscale.Scale) or 1
+		if scale < 0.01 then scale = 1 end
+		local total, count = 0, 0
+		for _, child in ipairs(content:GetChildren()) do
+			if child:IsA("GuiObject") and child.Visible then
+				local h = child.Size.Y.Offset
+				local absH = child.AbsoluteSize.Y / scale
+				if absH > h then h = absH end
+				if h > 0 then
+					total = total + h
+					count = count + 1
+				end
+			end
+		end
+		if count > 0 then
+			sectionholder.Size = UDim2.new(1, 0, 0, math.ceil(total + 5 * (count - 1)) + 30)
+		end
+	end
+	local function scheduleSectionFit()
+		if fitScheduled then return end
+		fitScheduled = true
+		task.defer(function()
+			fitScheduled = false
+			fitSectionNow()
+		end)
+	end
+	utility.trackConnection(self.library.connections, content.ChildAdded, function(child)
+		if child:IsA("GuiObject") then
+			if child.LayoutOrder == 0 then
+				nextItemOrder = nextItemOrder + 1
+				child.LayoutOrder = nextItemOrder
+			end
+			scheduleSectionFit()
+		end
+	end)
+	utility.trackConnection(self.library.connections, content.ChildRemoved, scheduleSectionFit)
+	utility.trackConnection(self.library.connections, contentLayout:GetPropertyChangedSignal("AbsoluteContentSize"), scheduleSectionFit)
+	task.defer(fitSectionNow)
 	
 	local pointer = props.pointer or props.Pointer or props.pointername or props.Pointername or props.PointerName or props.pointerName or nil
 	
@@ -2148,7 +2210,8 @@ function pages:multisection(props)
 		"UIListLayout",
 		{
 			FillDirection = "Horizontal",
-			Padding = UDim.new(0,2),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0,3),
 			Parent = buttons
 		}
 	)
@@ -2206,6 +2269,7 @@ function multisections:section(props)
 			BorderColor3 = Color3.fromRGB(12, 12, 12),
 			BorderMode = "Inset",
 			BorderSizePixel = 1,
+			LayoutOrder = #self.mssections + 1,
 			Size = UDim2.new(0,60,0,20),
 			Parent = self.buttons
 		}
@@ -2285,9 +2349,25 @@ function multisections:section(props)
 			TextColor3 = Color3.fromRGB(255,255,255),
 			TextSize = self.library.textsize,
 			TextStrokeTransparency = 0,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextWrapped = false,
+			ClipsDescendants = true,
 			Parent = outline
 		}
 	)
+	local function updateSubTabWidth()
+		local boundsW = label.TextBounds.X
+		if boundsW <= 0 then
+			local ok, sz = pcall(function()
+				return txts:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(1000, 20))
+			end)
+			if ok and sz then boundsW = sz.X end
+		end
+		tabbutton.Size = UDim2.new(0, math.max(28, math.ceil(boundsW) + 14), 0, 20)
+	end
+	updateSubTabWidth()
+	task.defer(updateSubTabWidth)
+	utility.trackConnection(self.library.connections, label:GetPropertyChangedSignal("TextBounds"), updateSubTabWidth)
 	
 	local content = utility.new(
 		"Frame",
@@ -2685,7 +2765,12 @@ function sections:slider(props)
 	local ticking = props.tick or props.Tick or props.ticking or props.Ticking or false
 	local measurement = props.measurement or props.Measurement or props.digit or props.Digit or props.calc or props.Calc or ""
 	local callback = props.callback or props.callBack or props.CallBack or props.Callback or function()end
-	def = math.clamp(math.floor(def + 0.5), min, max)
+	if type(rounding) == "number" and rounding > 0 then
+		local mult = 10 ^ rounding
+		def = math.clamp(math.floor(def * mult + 0.5) / mult, min, max)
+	else
+		def = math.clamp(math.floor(def + 0.5), min, max)
+	end
 	-- // variables
 	local slider = {}
 	-- // main
@@ -3254,7 +3339,7 @@ function sections:dropdown(props)
 			ScrollBarThickness = 5,
 			VerticalScrollBarInset = "ScrollBar",
 			VerticalScrollBarPosition = "Right",
-			ZIndex = 5,
+			ZIndex = 12,
 			Parent = optionsholder
 		}
 	)
@@ -3306,7 +3391,7 @@ function sections:dropdown(props)
 					BackgroundTransparency = 1,
 					Size = UDim2.new(1,0,0,18),
 					Text = "",
-					ZIndex = 6,
+					ZIndex = 13,
 					Parent = optionsoutline
 				}
 			)
@@ -3325,7 +3410,7 @@ function sections:dropdown(props)
 					TextStrokeTransparency = 0,
 					TextXAlignment = "Left",
 					ClipsDescendants = true,
-					ZIndex = 6,
+					ZIndex = 13,
 					Parent = ddoptionbutton
 				}
 			)
@@ -3534,7 +3619,7 @@ function sections:buttonbox(props)
 			ScrollBarThickness = 5,
 			VerticalScrollBarInset = "ScrollBar",
 			VerticalScrollBarPosition = "Right",
-			ZIndex = 5,
+			ZIndex = 12,
 			Parent = optionsholder
 		}
 	)
@@ -3842,7 +3927,7 @@ function sections:multibox(props)
 			ScrollBarThickness = 5,
 			VerticalScrollBarInset = "ScrollBar",
 			VerticalScrollBarPosition = "Right",
-			ZIndex = 5,
+			ZIndex = 12,
 			Parent = optionsholder
 		}
 	)
