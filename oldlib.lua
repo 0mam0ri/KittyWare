@@ -78,7 +78,21 @@ utility.dragify = function(ins,touse,connections)
 	local dragStart
 	local startPos
 	local endConn
-	
+	local moveConn
+
+	local function stopDrag()
+		dragging = false
+		dragInput = nil
+		if moveConn then
+			moveConn:Disconnect()
+			moveConn = nil
+		end
+		if endConn then
+			endConn:Disconnect()
+			endConn = nil
+		end
+	end
+
 	local function update(input)
 		if not dragStart or not startPos or not touse.Parent then
 			return
@@ -88,42 +102,37 @@ utility.dragify = function(ins,touse,connections)
 		if parentSize.X <= 0 or parentSize.Y <= 0 then
 			return
 		end
-		touse:TweenPosition(UDim2.new(startPos.X.Scale + (delta.X / parentSize.X),0,startPos.Y.Scale + (delta.Y / parentSize.Y),0),Enum.EasingDirection.Out,Enum.EasingStyle.Quad,0.1,true)
+		touse.Position = UDim2.new(startPos.X.Scale + (delta.X / parentSize.X),0,startPos.Y.Scale + (delta.Y / parentSize.Y),0)
 	end
-	
+
 	ins.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			stopDrag()
 			dragging = true
 			dragStart = input.Position
 			startPos = touse.Position
 			dragInput = input
-			if endConn then
-				endConn:Disconnect()
-			end
-			endConn = nil
 			endConn = input.Changed:Connect(function()
 				if input.UserInputState == Enum.UserInputState.End then
-					dragging = false
-					dragInput = nil
+					stopDrag()
 				end
 			end)
+			moveConn = uis.InputChanged:Connect(function(mv)
+				if dragging and (mv == dragInput or (dragInput and dragInput.UserInputType == Enum.UserInputType.MouseButton1 and mv.UserInputType == Enum.UserInputType.MouseMovement)) then
+					update(mv)
+				end
+			end)
+			if connections then
+				table.insert(connections, moveConn)
+			end
 		end
 	end)
-	
+
 	ins.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			dragInput = input
 		end
 	end)
-	
-	local connection = uis.InputChanged:Connect(function(input)
-		if input == dragInput and dragging then
-			update(input)
-		end
-	end)
-	if connections then
-		table.insert(connections, connection)
-	end
 end
 
 utility.round = function(n,d)
@@ -165,68 +174,78 @@ utility.tooltip = function(window, target, text)
 		return
 	end
 
-	local tooltip = utility.new("TextLabel", {
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = Color3.fromRGB(12, 12, 12),
-		BorderColor3 = window.theme.accent,
-		BorderSizePixel = 1,
-		Font = window.font,
-		Position = UDim2.new(0, 0, 0, 0),
-		Size = UDim2.new(0, 260, 0, 0),
-		Text = text,
-		TextColor3 = Color3.fromRGB(255, 255, 255),
-		TextSize = window.textsize,
-		TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Center,
-		Visible = false,
-		ZIndex = 10001,
-		Parent = window.screen
-	})
-
-	utility.new("UIPadding", {
-		PaddingBottom = UDim.new(0, 4),
-		PaddingLeft = UDim.new(0, 6),
-		PaddingRight = UDim.new(0, 6),
-		PaddingTop = UDim.new(0, 4),
-		Parent = tooltip
-	})
+	local tip = window._sharedTooltip
+	if not tip then
+		tip = utility.new("TextLabel", {
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundColor3 = Color3.fromRGB(12, 12, 12),
+			BorderColor3 = window.theme.accent,
+			BorderSizePixel = 1,
+			Font = window.font,
+			Position = UDim2.new(0, 0, 0, 0),
+			Size = UDim2.new(0, 260, 0, 0),
+			Text = "",
+			TextColor3 = Color3.fromRGB(255, 255, 255),
+			TextSize = window.textsize,
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Center,
+			Visible = false,
+			ZIndex = 10001,
+			Parent = window.screen
+		})
+		utility.new("UIPadding", {
+			PaddingBottom = UDim.new(0, 4),
+			PaddingLeft = UDim.new(0, 6),
+			PaddingRight = UDim.new(0, 6),
+			PaddingTop = UDim.new(0, 4),
+			Parent = tip
+		})
+		if window.themeitems and window.themeitems["accent"] then
+			table.insert(window.themeitems["accent"]["BorderColor3"], tip)
+		end
+		window._sharedTooltip = tip
+	end
 
 	local function updatePosition()
 		local mouse = uis:GetMouseLocation()
 		local inset = gs:GetGuiInset()
 		local viewport = cam.ViewportSize
-		local size = tooltip.AbsoluteSize
+		local size = tip.AbsoluteSize
 		local x = mouse.X - inset.X + 14
 		local y = mouse.Y - inset.Y + 18
-		tooltip.Position = UDim2.fromOffset(
+		tip.Position = UDim2.fromOffset(
 			math.clamp(x, 0, math.max(0, viewport.X - size.X)),
 			math.clamp(y, 0, math.max(0, viewport.Y - size.Y))
 		)
 	end
 
-	local inputConnection
 	utility.trackConnection(window.connections, target.MouseEnter, function()
-		tooltip.Visible = true
+		window._tipOwner = target
+		tip.Text = text
+		tip.BorderColor3 = window.theme.accent
+		tip.Visible = true
 		updatePosition()
-		if not inputConnection then
-			inputConnection = uis.InputChanged:Connect(function(input)
-				if input.UserInputType == Enum.UserInputType.MouseMovement then
+		if not window._tipMoveConn then
+			window._tipMoveConn = utility.trackConnection(window.connections, uis.InputChanged, function(input)
+				if input.UserInputType == Enum.UserInputType.MouseMovement and tip.Visible then
 					updatePosition()
 				end
 			end)
-			table.insert(window.connections, inputConnection)
 		end
 	end)
 	utility.trackConnection(window.connections, target.MouseLeave, function()
-		tooltip.Visible = false
-		if inputConnection then
-			inputConnection:Disconnect()
-			local index = table.find(window.connections, inputConnection)
-			if index then
-				table.remove(window.connections, index)
+		if window._tipOwner == target then
+			window._tipOwner = nil
+			tip.Visible = false
+			if window._tipMoveConn then
+				window._tipMoveConn:Disconnect()
+				local index = table.find(window.connections, window._tipMoveConn)
+				if index then
+					table.remove(window.connections, index)
+				end
+				window._tipMoveConn = nil
 			end
-			inputConnection = nil
 		end
 	end)
 end
@@ -507,23 +526,43 @@ function library:new(props)
 	end
 
 	local hiddenBoxes = false
+	local popupConn = nil
 	window._anyPopupOpen = false
-	function window:_syncPopupState()
-		for _, group in ipairs({self.dropdowns, self.multiboxes, self.buttonboxs, self.colorpickers}) do
-			for _, v in pairs(group) do
-				if v.open then
-					self._anyPopupOpen = true
-					return
+	window._activeSlider = nil
+	window._activeCp = nil
+	window._listeningKeybind = nil
+	window._kbAll = {}
+	window._kbByKey = {}
+	window._kbByInput = {}
+
+	function window:_rebuildKeyMap()
+		local byKey, byIn = {}, {}
+		for _, kb in ipairs(self._kbAll) do
+			local cur = kb.current
+			if cur and cur[1] and cur[2] then
+				local map = cur[1] == "KeyCode" and byKey or byIn
+				local bucket = map[cur[2]]
+				if not bucket then
+					bucket = {}
+					map[cur[2]] = bucket
 				end
+				bucket[#bucket + 1] = kb
 			end
 		end
-		self._anyPopupOpen = false
+		self._kbByKey = byKey
+		self._kbByInput = byIn
 	end
-	utility.trackConnection(connections, rs.RenderStepped, function()
-		if not window._anyPopupOpen and not hiddenBoxes then return end
-		local rects = popupRects()
+
+	local function stepPopups()
+		local rects = window.toggled and popupRects() or nil
 		if not rects and not hiddenBoxes then
 			window._anyPopupOpen = false
+			if popupConn then
+				popupConn:Disconnect()
+				local idx = table.find(connections, popupConn)
+				if idx then table.remove(connections, idx) end
+				popupConn = nil
+			end
 			return
 		end
 		hiddenBoxes = false
@@ -544,13 +583,94 @@ function library:new(props)
 				target.Visible = not hide
 			end
 		end
+		if not rects and not hiddenBoxes then
+			window._anyPopupOpen = false
+			if popupConn then
+				popupConn:Disconnect()
+				local idx = table.find(connections, popupConn)
+				if idx then table.remove(connections, idx) end
+				popupConn = nil
+			end
+		end
+	end
+
+	function window:_syncPopupState()
+		local anyOpen = false
+		for _, group in ipairs({self.dropdowns, self.multiboxes, self.buttonboxs, self.colorpickers}) do
+			for _, v in pairs(group) do
+				if v.open then
+					anyOpen = true
+					break
+				end
+			end
+			if anyOpen then break end
+		end
+		self._anyPopupOpen = anyOpen
+		if anyOpen or hiddenBoxes then
+			stepPopups()
+			if not popupConn and (self._anyPopupOpen or hiddenBoxes) then
+				popupConn = utility.trackConnection(connections, rs.RenderStepped, stepPopups)
+			end
+		else
+			stepPopups()
+		end
+	end
+
+	utility.trackConnection(connections, uis.InputChanged, function(Input)
+		local ut = Input.UserInputType
+		if ut ~= Enum.UserInputType.MouseMovement and ut ~= Enum.UserInputType.Touch then return end
+		if window._activeSlider then
+			window._activeSlider._slideFast()
+		elseif window._activeCp then
+			window._activeCp._dragStep()
+		end
 	end)
 
-	utility.trackConnection(connections, uis.InputBegan, function(Input)
+	utility.trackConnection(connections, uis.InputEnded, function(Input)
+		local uname = Input.UserInputType.Name
+		if uname == "MouseButton1" or uname == "Touch" then
+			local sl = window._activeSlider
+			if sl then
+				window._activeSlider = nil
+				sl.holding = false
+				if sl._onRelease then sl._onRelease() end
+			end
+			local cp = window._activeCp
+			if cp and uname == "MouseButton1" then
+				window._activeCp = nil
+				cp.cp = false
+				cp.hue = false
+			end
+		end
+	end)
+
+	utility.trackConnection(connections, uis.InputBegan, function(Input, isChat)
+		local kbListen = window._listeningKeybind
+		if kbListen and kbListen.down then
+			if kbListen._handleBindInput then
+				kbListen._handleBindInput(Input)
+			end
+			return
+		end
+		if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode == window.key then
+			if window.keyverified ~= false then
+				window:toggle()
+			end
+		end
+		if isChat then return end
+		local list
 		if Input.UserInputType == Enum.UserInputType.Keyboard then
-			if Input.KeyCode == window.key then
-				if window.keyverified ~= false then
-					window:toggle()
+			list = window._kbByKey[Input.KeyCode.Name]
+			if list then
+				for _, kb in ipairs(list) do
+					if kb.callback then kb.callback(Input.KeyCode) end
+				end
+			end
+		else
+			list = window._kbByInput[Input.UserInputType.Name]
+			if list then
+				for _, kb in ipairs(list) do
+					if kb.callback then kb.callback(Input) end
 				end
 			end
 		end
@@ -1613,7 +1733,9 @@ function library:settheme(theme,color)
 	if window.themeitems[theme] then
 		for i,v in pairs(window.themeitems[theme]) do
 			for z,x in pairs(v) do
-				x[i] = color
+				if x[i] ~= color then
+					x[i] = color
+				end
 			end
 		end
 	end
@@ -2042,7 +2164,8 @@ function pages:section(props)
 		["sectionholder"] = sectionholder,
 		["color"] = color,
 		["content"] = content,
-		["pointers"] = {}
+		["pointers"] = {},
+		["_autoFit"] = true
 	}
 	section.native = section
 
@@ -2052,6 +2175,11 @@ function pages:section(props)
 		if not (sectionholder.Parent and content.Parent) then return end
 		local scale = (section.library and section.library.uiscale and section.library.uiscale.Scale) or 1
 		if scale < 0.01 then scale = 1 end
+		local cH = contentLayout.AbsoluteContentSize.Y / scale
+		if cH > 2 then
+			sectionholder.Size = UDim2.new(1, 0, 0, math.ceil(cH) + 30)
+			return
+		end
 		local total, count = 0, 0
 		for _, child in ipairs(content:GetChildren()) do
 			if child:IsA("GuiObject") and child.Visible then
@@ -2961,7 +3089,7 @@ function sections:slider(props)
 		end
 	end
 
-	local function slide()
+	local function slide(direct)
 		local colWidth = slider.color.AbsoluteSize.X
 		local mouseX = uis:GetMouseLocation().X
 		local size = math.clamp(mouseX - slider.color.AbsolutePosition.X, 0, colWidth)
@@ -2974,15 +3102,26 @@ function sections:slider(props)
 		else
 			newres = math.clamp(math.floor(result + 0.5), slider.min, slider.max)
 		end
-		slider.current = newres
-		updateDisplay(newres)
-		slider.callback(newres)
+		if slider.current ~= newres then
+			slider.current = newres
+			updateDisplay(newres)
+			slider.callback(newres)
+		end
 
 		local fillRatio = (slider.max - slider.min) ~= 0 and math.clamp((newres - slider.min) / (slider.max - slider.min), 0, 1) or 0
-		if slider.tick then
-			slider.slide:TweenSize(UDim2.new(fillRatio, 0, 1, 0), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
+		local targetRatio = slider.tick and fillRatio or (colWidth > 0 and (size / colWidth) or fillRatio)
+		if direct then
+			slider.slide.Size = UDim2.new(targetRatio, 0, 1, 0)
 		else
-			slider.slide:TweenSize(UDim2.new(colWidth > 0 and (size / colWidth) or fillRatio, 0, 1, 0), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
+			slider.slide:TweenSize(UDim2.new(targetRatio, 0, 1, 0), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
+		end
+	end
+	slider._slideFast = function() slide(true) end
+	slider._onRelease = function()
+		outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
+		local find = table.find(self.library.themeitems["accent"]["BorderColor3"], outline)
+		if find then
+			table.remove(self.library.themeitems["accent"]["BorderColor3"], find)
 		end
 	end
 	
@@ -2995,7 +3134,8 @@ function sections:slider(props)
 		end
 		lastClick = now
 		slider.holding = true
-		slide()
+		self.library._activeSlider = slider
+		slide(true)
 		local borderList = self.library.themeitems["accent"]["BorderColor3"]
 		if not table.find(borderList, outline) then
 			table.insert(borderList, outline)
@@ -3075,23 +3215,6 @@ function sections:slider(props)
 			slider:set(num)
 		else
 			numbox.Text = tostring(slider.current)
-		end
-	end)
-	
-	utility.trackConnection(self.library.connections, uis.InputChanged, function()
-		if slider.holding then
-			slide()
-		end
-	end)
-	
-	utility.trackConnection(self.library.connections, uis.InputEnded, function(Input)
-		if (Input.UserInputType.Name == 'MouseButton1' or Input.UserInputType.Name == 'Touch') and slider.holding then
-			slider.holding = false
-			outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
-			local find = table.find(self.library.themeitems["accent"]["BorderColor3"],outline)
-			if find then
-				table.remove(self.library.themeitems["accent"]["BorderColor3"],find)
-			end
 		end
 	end)
 	
@@ -4447,6 +4570,9 @@ function sections:keybind(props)
 		["cancel"] = function()
 			if keybind.down then
 				keybind.down = false
+				if self.library._listeningKeybind == keybind then
+					self.library._listeningKeybind = nil
+				end
 				outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
 				local borderList = self.library.themeitems["accent"]["BorderColor3"]
 				local find = table.find(borderList, outline)
@@ -4454,7 +4580,9 @@ function sections:keybind(props)
 			end
 		end
 	}
-	
+	table.insert(self.library._kbAll, keybind)
+	self.library:_rebuildKeyMap()
+
 	button.MouseButton1Down:Connect(function()
 		if self.library.connections and uis:GetLastInputType() == Enum.UserInputType.Touch and type(keybind.onMobileTap) == "function" then
 			keybind.onMobileTap()
@@ -4468,13 +4596,14 @@ function sections:keybind(props)
 			end
 			task.wait()
 			keybind.down = true
+			self.library._listeningKeybind = keybind
 		end
 	end)
 	
-	-- right click clears the current key and waits for the next one (it used to clear and then do nothing, so a key pressed
-	-- afterwards was ignored). escape while waiting leaves it unbound
+	-- right click clears the current key and waits for the next one
 	button.MouseButton2Down:Connect(function()
 		keybind.current = {nil,nil}
+		self.library:_rebuildKeyMap()
 		value.Text = ".."
 		outline.Size = utility.toScaledUDim2(UDim2.new(0,value.TextBounds.X+20,1,0),outline.Parent)
 
@@ -4483,13 +4612,18 @@ function sections:keybind(props)
 			table.insert(self.library.themeitems["accent"]["BorderColor3"],outline)
 			task.wait() -- so this same right click isn't picked up as the key
 			keybind.down = true
+			self.library._listeningKeybind = keybind
 		end
 	end)
 	
 	local function turn(typeis,current)
 		outline.Size = utility.toScaledUDim2(UDim2.new(0,value.TextBounds.X+20,1,0),outline.Parent)
 		keybind.down = false
+		if self.library._listeningKeybind == keybind then
+			self.library._listeningKeybind = nil
+		end
 		keybind.current = {typeis,utility.splitenum(current)}
+		self.library:_rebuildKeyMap()
 		keybind.changeCallback(current)
 		outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
 		local find = table.find(self.library.themeitems["accent"]["BorderColor3"],outline)
@@ -4497,51 +4631,46 @@ function sections:keybind(props)
 			table.remove(self.library.themeitems["accent"]["BorderColor3"],find)
 		end
 	end
-	
-	utility.trackConnection(self.library.connections, uis.InputBegan, function(Input, isChat)
-		if keybind.down then
-			if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode == Enum.KeyCode.Escape then
-				-- cancel: leave it unbound
-				keybind.down = false
-				keybind.current = {nil,nil}
-				value.Text = ".."
-				outline.Size = utility.toScaledUDim2(UDim2.new(0,value.TextBounds.X+20,1,0),outline.Parent)
-				outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
-				local find = table.find(self.library.themeitems["accent"]["BorderColor3"],outline)
-				if find then
-					table.remove(self.library.themeitems["accent"]["BorderColor3"],find)
-				end
-				return
+
+	keybind._handleBindInput = function(Input)
+		if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode == Enum.KeyCode.Escape then
+			keybind.down = false
+			if self.library._listeningKeybind == keybind then
+				self.library._listeningKeybind = nil
 			end
-			if Input.UserInputType == Enum.UserInputType.Keyboard then
-				local capd = utility.capatalize(Input.KeyCode.Name)
-				if #capd > 1 then
-					value.Text = capd
-				else
-					value.Text = Input.KeyCode.Name
-				end
-				turn("KeyCode",Input.KeyCode)
+			keybind.current = {nil,nil}
+			self.library:_rebuildKeyMap()
+			value.Text = ".."
+			outline.Size = utility.toScaledUDim2(UDim2.new(0,value.TextBounds.X+20,1,0),outline.Parent)
+			outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
+			local find = table.find(self.library.themeitems["accent"]["BorderColor3"],outline)
+			if find then
+				table.remove(self.library.themeitems["accent"]["BorderColor3"],find)
 			end
-			if allowed == 1 then
-				if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-					value.Text = "MB1"
-					turn("UserInputType",Input.UserInputType)
-				elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
-					value.Text = "MB2"
-					turn("UserInputType",Input.UserInputType)
-				elseif Input.UserInputType == Enum.UserInputType.MouseButton3 then
-					value.Text = "MB3"
-					turn("UserInputType",Input.UserInputType)
-				end
-			end
-		elseif not isChat and ((keybind.current[1] == "KeyCode" and Input.UserInputType == Enum.UserInputType.Keyboard and keybind.current[2] == Input.KeyCode.Name) or (keybind.current[1] == "UserInputType" and keybind.current[2] == Input.UserInputType.Name)) then
-			if keybind.current[1] == "KeyCode" then
-				callback(Input.KeyCode)
+			return
+		end
+		if Input.UserInputType == Enum.UserInputType.Keyboard then
+			local capd = utility.capatalize(Input.KeyCode.Name)
+			if #capd > 1 then
+				value.Text = capd
 			else
-				callback(Input)
+				value.Text = Input.KeyCode.Name
+			end
+			turn("KeyCode",Input.KeyCode)
+		end
+		if allowed == 1 then
+			if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+				value.Text = "MB1"
+				turn("UserInputType",Input.UserInputType)
+			elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
+				value.Text = "MB2"
+				turn("UserInputType",Input.UserInputType)
+			elseif Input.UserInputType == Enum.UserInputType.MouseButton3 then
+				value.Text = "MB3"
+				turn("UserInputType",Input.UserInputType)
 			end
 		end
-	end)
+	end
 	
 	local pointer = props.pointer or props.Pointer or props.pointername or props.Pointername or props.PointerName or props.pointerName or nil
 	
@@ -4600,11 +4729,17 @@ function keybinds:set(key)
 			
 			keybind.value.Text = default
 			keybind.current = {typeis,utility.splitenum(key)}
+			if keybind.library and keybind.library._rebuildKeyMap then
+				keybind.library:_rebuildKeyMap()
+			end
 			keybind.changeCallback(key)
 			keybind.outline.Size = utility.toScaledUDim2(UDim2.new(0,keybind.value.TextBounds.X+20,1,0),keybind.outline.Parent)
 			
 			if keybind.down then
 				keybind.down = false
+				if keybind.library and keybind.library._listeningKeybind == keybind then
+					keybind.library._listeningKeybind = nil
+				end
 				keybind.outline.BorderColor3 = Color3.fromRGB(12, 12, 12)
 				local find = table.find(self.library.themeitems["accent"]["BorderColor3"],keybind.outline)
 				if find then
@@ -5063,7 +5198,7 @@ function sections:colorpicker(props)
 	
 	updateboxes()
 	
-	local function movehue()
+	local function movehue(direct)
 		local posy = math.clamp(plr:GetMouse().Y-outline3.AbsolutePosition.Y,0,outline3.AbsoluteSize.Y)
 		local resy = (1/outline3.AbsoluteSize.Y)*posy
 		outline3.BackgroundColor3 = Color3.fromHSV(resy,1,1)
@@ -5073,10 +5208,14 @@ function sections:colorpicker(props)
 		cpcolor.BackgroundColor3 = colorpicker.current
 		updateboxes()
 		colorpicker.callback(colorpicker.current)
-		huecursor:TweenPosition(UDim2.new(0.5,0,resy,0),Enum.EasingDirection.Out,Enum.EasingStyle.Quad,0.15,true)
+		if direct then
+			huecursor.Position = UDim2.new(0.5,0,resy,0)
+		else
+			huecursor:TweenPosition(UDim2.new(0.5,0,resy,0),Enum.EasingDirection.Out,Enum.EasingStyle.Quad,0.15,true)
+		end
 	end
 	
-	local function movecp()
+	local function movecp(direct)
 		local posx,posy = math.clamp(plr:GetMouse().X-outline3.AbsolutePosition.X,0,outline3.AbsoluteSize.X),math.clamp(plr:GetMouse().Y-outline3.AbsolutePosition.Y,0,outline3.AbsoluteSize.Y)
 		local resx,resy = (1/outline3.AbsoluteSize.X)*posx,(1/outline3.AbsoluteSize.Y)*posy
 		colorpicker.hsv[2] = resx
@@ -5085,7 +5224,20 @@ function sections:colorpicker(props)
 		cpcolor.BackgroundColor3 = colorpicker.current
 		updateboxes()
 		colorpicker.callback(colorpicker.current)
-		cpcursor:TweenPosition(UDim2.new(resx,0,resy,0),Enum.EasingDirection.Out,Enum.EasingStyle.Quad,0.15,true)
+		if direct then
+			cpcursor.Position = UDim2.new(resx,0,resy,0)
+		else
+			cpcursor:TweenPosition(UDim2.new(resx,0,resy,0),Enum.EasingDirection.Out,Enum.EasingStyle.Quad,0.15,true)
+		end
+	end
+
+	colorpicker._dragStep = function()
+		if colorpicker.cp then
+			movecp(true)
+		end
+		if colorpicker.hue then
+			movehue(true)
+		end
 	end
 	
 	button.MouseButton1Down:Connect(function()
@@ -5097,32 +5249,14 @@ function sections:colorpicker(props)
 	
 	huebutton.MouseButton1Down:Connect(function()
 		colorpicker.hue = true
-		movehue()
+		self.library._activeCp = colorpicker
+		movehue(true)
 	end)
 	
 	cpimage.MouseButton1Down:Connect(function()
 		colorpicker.cp = true
-		movecp()
-	end)
-	
-	utility.trackConnection(self.library.connections, uis.InputChanged, function()
-		if colorpicker.cp then
-			movecp()
-		end
-		if colorpicker.hue then
-			movehue()
-		end
-	end)
-	
-	utility.trackConnection(self.library.connections, uis.InputEnded, function(Input)
-		if Input.UserInputType.Name == 'MouseButton1'  then
-			if colorpicker.cp then
-				colorpicker.cp = false
-			end
-			if colorpicker.hue then
-				colorpicker.hue = false
-			end
-		end
+		self.library._activeCp = colorpicker
+		movecp(true)
 	end)
 	
 	red[2].Focused:Connect(function()
