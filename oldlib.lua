@@ -282,7 +282,7 @@ function library:new(props)
 			BackgroundColor3 = color,
 			BorderColor3 = Color3.fromRGB(12, 12, 12),
 			BorderSizePixel = 1,
-			Size = UDim2.new(0,580,0,606),
+			Size = UDim2.new(0,600,0,606),
 			Position = UDim2.new(0.5,0,0.5,0),
 			Parent = screen
 		}
@@ -688,7 +688,7 @@ function library:new(props)
 			end
 		elseif window.mobileoptimized then
 			local vp = cam.ViewportSize
-			local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 610), 0.52, 1)
+			local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 630), 0.52, 1)
 			if window.uiscale then
 				window.uiscale.Scale = targetScale
 			end
@@ -1205,7 +1205,7 @@ function library:optimizemobile(enabled)
 	end
 	if enabled then
 		local vp = cam.ViewportSize
-		local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 610), 0.52, 1)
+		local targetScale = math.clamp(math.min((vp.Y - 30) / 630, (vp.X - 30) / 630), 0.52, 1)
 		self.uiscale.Scale = targetScale
 		self.outline.Position = UDim2.new(0.5, 0, 0.5, 0)
 		if self.keyverified ~= false then
@@ -1882,13 +1882,13 @@ function library:page(props)
 	)
 	local function updateTabWidth()
 		local boundsW = label.TextBounds.X
-		if boundsW <= 0 then
-			local ok, sz = pcall(function()
-				return txts:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(1000, 20))
-			end)
-			if ok and sz then boundsW = sz.X end
+		local ok, sz = pcall(function()
+			return txts:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(1000, 20))
+		end)
+		if ok and sz and sz.X > boundsW then
+			boundsW = sz.X
 		end
-		tabbutton.Size = UDim2.new(0, math.max(28, math.ceil(boundsW) + 14), 1, 0)
+		tabbutton.Size = UDim2.new(0, math.max(28, math.ceil(boundsW) + 16), 1, 0)
 	end
 	updateTabWidth()
 	task.defer(updateTabWidth)
@@ -2485,13 +2485,13 @@ function multisections:section(props)
 	)
 	local function updateSubTabWidth()
 		local boundsW = label.TextBounds.X
-		if boundsW <= 0 then
-			local ok, sz = pcall(function()
-				return txts:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(1000, 20))
-			end)
-			if ok and sz then boundsW = sz.X end
+		local ok, sz = pcall(function()
+			return txts:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(1000, 20))
+		end)
+		if ok and sz and sz.X > boundsW then
+			boundsW = sz.X
 		end
-		tabbutton.Size = UDim2.new(0, math.max(28, math.ceil(boundsW) + 14), 0, 20)
+		tabbutton.Size = UDim2.new(0, math.max(28, math.ceil(boundsW) + 16), 0, 20)
 	end
 	updateSubTabWidth()
 	task.defer(updateSubTabWidth)
@@ -5995,4 +5995,5 @@ function sections:configloader(props)
 	return configloader 
 end
 
+library._kwVer = 2
 return library
