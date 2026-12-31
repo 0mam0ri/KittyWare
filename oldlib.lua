@@ -53,7 +53,27 @@ configloaders.__index = configloaders
 watermarks.__index = watermarks
 loaders.__index = loaders
 -- // functions
+local _libGetId = (type(getthreadidentity) == "function" and getthreadidentity)
+	or (type(getidentity) == "function" and getidentity)
+	or (type(get_thread_identity) == "function" and get_thread_identity)
+	or (type(syn) == "table" and syn.get_thread_identity)
+local _libSetId = (type(setthreadidentity) == "function" and setthreadidentity)
+	or (type(setidentity) == "function" and setidentity)
+	or (type(set_thread_identity) == "function" and set_thread_identity)
+	or (type(syn) == "table" and syn.set_thread_identity)
+local _libSavedId = _libGetId and select(2, pcall(_libGetId)) or nil
+
+local function ensureExecIdentity()
+	if _libSetId and _libSavedId and _libSavedId > 2 then
+		local ok, cur = pcall(_libGetId)
+		if not ok or type(cur) ~= "number" or cur <= 2 then
+			pcall(_libSetId, _libSavedId)
+		end
+	end
+end
+
 utility.new = function(instance, properties)
+	ensureExecIdentity()
 	local props = properties or {}
 	local ins = Instance.new(instance)
 	for property, value in pairs(props) do
@@ -2796,12 +2816,14 @@ function sections:label(props, opts)
 		current = textStr,
 	}
 	function obj:set(s)
+		ensureExecIdentity()
 		local val = tostring(s or "")
 		self.current = val
 		lbl.Text = val
 	end
 	obj.SetText = obj.set
 	function obj:SetVisible(on)
+		ensureExecIdentity()
 		labelholder.Visible = on and true or false
 	end
 	return obj
